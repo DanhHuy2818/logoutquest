@@ -43,12 +43,6 @@ local MILESTONES = {
     2625,2650,2675,2700,2800,
 }
 
--- Add special logout milestones: 67, 167, 267, ... 2967.
--- Keep the original quest milestones above; sort the combined list for nextMilestone().
-for milestone = 67, 2967, 100 do
-    table.insert(MILESTONES, milestone)
-end
-table.sort(MILESTONES)
 
 local DATA = {
     level = nil,
