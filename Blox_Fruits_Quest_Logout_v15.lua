@@ -382,19 +382,15 @@ local function totalGainIfQuestDone()
     local questExp = DATA.questExp
     if not questExp then return nil end
 
+    -- Conservative prediction:
+    -- Only count the displayed quest reward (with active EXP multipliers).
+    -- Do NOT add estimated EXP from remaining mobs. The previous estimate could
+    -- over-count when quest progress/EXP updates arrived at different times,
+    -- causing the script to kick one or two quests too early.
     local mult = DATA.is2x and 2 or 1
     mult = mult + (DATA.boost or 0)
 
-    local rewardGain = math.floor(questExp * mult)
-    local remainingMob = 0
-    if DATA.questDone and DATA.questTotal then
-        local left = math.max(0, DATA.questTotal - DATA.questDone)
-        -- Prefer the average EXP actually earned per counted kill in this quest.
-        -- This avoids multiplying one unusually large kill by every remaining mob.
-        local perMob = DATA.questMobAvg or DATA.lastMobGain or 0
-        remainingMob = math.floor(perMob * left)
-    end
-    return rewardGain + remainingMob
+    return math.floor(questExp * mult)
 end
 
 local function simulateAfter(level, cur, max, gain)
@@ -541,7 +537,7 @@ local vBoost = row("Booster", Color3.fromRGB(255, 210, 80))
 local vTime = row("Con", Color3.fromRGB(220, 220, 160))
 sep()
 local vQuest = row("Quest", Color3.fromRGB(150, 255, 150))
-local vGain = row("Gain", Color3.fromRGB(150, 255, 150))
+local vGain = row("Quest EXP", Color3.fromRGB(150, 255, 150))
 local vNeed = row("Need", Color3.fromRGB(255, 210, 90))
 local vAfter = row("Sau", Color3.fromRGB(200, 200, 255))
 sep()
