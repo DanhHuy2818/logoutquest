@@ -1,4 +1,3 @@
-```
 -- Blox Fruits Quest Logout v21 - quest-local EXP estimate
 -- Paths updated for the current Blox Fruits HUD:
 -- Level/EXP values: LocalPlayer.Data.Level and LocalPlayer.Data.Exp
@@ -12,7 +11,7 @@
 
 local Autostart = "true" -- true = auto start
 local Autokick = "true"  -- true = kick, false = test only
-local KICK_DELAY = 0      -- seconds to wait before kick; 0 = immediate
+local KICK_DELAY = 3      -- seconds to wait before kick; 0 = immediate
 
 local CHECK_INTERVAL = 0.25
 local UI_INTERVAL = 0.25
