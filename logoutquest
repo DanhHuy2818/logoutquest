@@ -811,4 +811,3 @@ if AUTOSTART == "true" then
 end
 
 print("[BF Logout v21] Quest-local EXP estimate | AutoKick=" .. AUTOKICK .. " AutoStart=" .. AUTOSTART)
-```
