@@ -1,18 +1,18 @@
--- Blox Fruits Quest Logout v14 - clean base
--- Data confirmed by dump:
--- Level text/value:
---   LocalPlayer.Data.Level OR PlayerGui.Main.Level.Text = "Lv. 223"
--- EXP + 2x:
---   PlayerGui.Main.Level.Exp.Text = "502,719/503,737 (2x ends in 0:02:20:29)"
--- Current quest only:
---   PlayerGui.Main.Quest.Container.QuestTitle.Title.Text
---   PlayerGui.Main.Quest.Container.QuestReward.Title.Text
+```
+-- Blox Fruits Quest Logout v21 - quest-local EXP estimate
+-- Paths updated for the current Blox Fruits HUD:
+-- Level/EXP values: LocalPlayer.Data.Level and LocalPlayer.Data.Exp
+-- HUD Level: PlayerGui.HUDRoot.Root.HUD.CoreSafeArea.LeftColumn.ExpAndLevel.Content.Level
+-- HUD EXP: PlayerGui.HUDRoot.Root.HUD.CoreSafeArea.LeftColumn.ExpAndLevel.Content.Bar.Exp
+-- Quest: PlayerGui.HUDRoot.Root.HUD.CoreSafeArea.QuestWindow.Title_1
+-- Quest reward: PlayerGui.HUDRoot.Root.HUD.CoreSafeArea.QuestWindow.Reward_Experience
 -- Ignore:
 --   PlayerGui.Main.Guide.* Recommended Quest
 --   PlayerGui.Main.Dialogue.*
 
 local Autostart = "true" -- true = auto start
 local Autokick = "true"  -- true = kick, false = test only
+local KICK_DELAY = 0      -- seconds to wait before kick; 0 = immediate
 
 local CHECK_INTERVAL = 0.25
 local UI_INTERVAL = 0.25
@@ -29,7 +29,7 @@ local AUTOKICK = tostring(Autokick):lower()
 
 local MILESTONES = {
     10,15,20,30,40,55,60,75,90,100,105,
-    120,130,150,175,190,210,220,230,240,
+    120,130,150,175,190,210,225,230,
     250,275,300,325,350,375,400,425,450,
     475,500,525,550,575,625,650,675,700,
     725,750,775,800,850,875,900,925,950,
@@ -42,8 +42,9 @@ local MILESTONES = {
     2100,2125,2150,2175,2200,2225,2250,
     2275,2300,2325,2350,2375,2400,2425,
     2450,2475,2500,2525,2550,2575,2600,
-    2625,2650,2675,2700,2725,2800,
+    2625,2650,2675,2700,2800,
 }
+
 
 local DATA = {
     level = nil,
@@ -60,6 +61,10 @@ local DATA = {
     lastExpCur = nil,
     lastLevel = nil,
     lastMobGain = 0,
+    questStartTotalExp = nil,
+    questStartDone = 0,
+    questMobAvg = nil,
+    lastQuestDone = nil,
 }
 
 local PATH = {
@@ -69,7 +74,9 @@ local PATH = {
     levelGui = nil,
     expText = nil,
     questTitle = nil,
+    questProgress = nil,
     questReward = nil,
+    boostRoot = nil,
 }
 
 local STATE = {
@@ -158,10 +165,24 @@ local function expNeeded(level)
     return math.floor((2 * (level ^ 2.3)) + 84)
 end
 
+-- EXP accumulated before each level; lets us measure mob EXP even if a kill
+-- causes a level-up and the visible EXP bar resets.
+local EXP_PREFIX = {[1] = 0}
+for level = 1, MAX_LEVEL do
+    EXP_PREFIX[level + 1] = EXP_PREFIX[level] + expNeeded(level)
+end
+
+local function absoluteExp(level, cur)
+    if not (level and cur and level >= 1 and level <= MAX_LEVEL) then
+        return nil
+    end
+    return (EXP_PREFIX[level] or 0) + cur
+end
+
 local function nextMilestone(level)
     if not level then return nil end
     for _, m in ipairs(MILESTONES) do
-        if m > level then return m end
+        if m > level and m <= MAX_LEVEL then return m end
     end
     return nil
 end
@@ -191,7 +212,9 @@ end
 
 local function parseQuestProgress(text)
     if not text then return nil, nil end
-    local done, total = tostring(text):match("%((%d+)%s*/%s*(%d+)%)")
+    text = tostring(text)
+    -- Supports both "0/8" and "(0/8)".
+    local done, total = text:match("%(?(%d+)%s*/%s*(%d+)%)?")
     return tonumber(done), tonumber(total)
 end
 
@@ -215,27 +238,42 @@ end
 local function refreshPaths()
     local pg = LP:FindFirstChildOfClass("PlayerGui")
     local data = LP:FindFirstChild("Data")
+
+    -- Level value and EXP value still exist under LocalPlayer.Data.
     PATH.dataLevel = data and data:FindFirstChild("Level") or nil
     PATH.dataExp = data and data:FindFirstChild("Exp") or nil
-    PATH.main = pg and pg:FindFirstChild("Main") or nil
-    PATH.levelGui = PATH.main and PATH.main:FindFirstChild("Level") or nil
-    PATH.expText = PATH.levelGui and PATH.levelGui:FindFirstChild("Exp") or nil
 
-    local quest = PATH.main and PATH.main:FindFirstChild("Quest") or nil
-    local container = quest and quest:FindFirstChild("Container") or nil
-    local qTitleFrame = container and container:FindFirstChild("QuestTitle") or nil
-    local qRewardFrame = container and container:FindFirstChild("QuestReward") or nil
-    PATH.questTitle = qTitleFrame and qTitleFrame:FindFirstChild("Title") or nil
-    PATH.questReward = qRewardFrame and qRewardFrame:FindFirstChild("Title") or nil
+    -- Current HUD after the recent Blox Fruits update.
+    local hudRoot = pg and pg:FindFirstChild("HUDRoot")
+    local root = hudRoot and hudRoot:FindFirstChild("Root")
+    local hud = root and root:FindFirstChild("HUD")
+    local safeArea = hud and hud:FindFirstChild("CoreSafeArea")
+    local leftColumn = safeArea and safeArea:FindFirstChild("LeftColumn")
+    local expAndLevel = leftColumn and leftColumn:FindFirstChild("ExpAndLevel")
+    local content = expAndLevel and expAndLevel:FindFirstChild("Content")
+    PATH.levelGui = content and content:FindFirstChild("Level") or nil
+    local bar = content and content:FindFirstChild("Bar")
+    PATH.expText = bar and bar:FindFirstChild("Exp") or nil
+
+    -- Current quest is now inside HUDRoot.Root.HUD.CoreSafeArea.QuestWindow.
+    local questWindow = safeArea and safeArea:FindFirstChild("QuestWindow")
+    PATH.questTitle = questWindow and questWindow:FindFirstChild("Title_1") or nil
+    PATH.questProgress = PATH.questTitle -- progress is included in Title_1, e.g. "(2/9)"
+    PATH.questReward = questWindow and questWindow:FindFirstChild("Reward_Experience") or nil
+
+    -- Boost indicators may remain in legacy Main.Level or elsewhere in PlayerGui.
+    local main = pg and pg:FindFirstChild("Main")
+    local legacyLevel = main and main:FindFirstChild("Level")
+    PATH.boostRoot = legacyLevel or pg
 end
 
 local function readBoost()
     local total = 0
-    local levelGui = PATH.levelGui
-    if not levelGui then return 0 end
+    local boostRoot = PATH.boostRoot
+    if not boostRoot then return 0 end
 
     for _, frameName in ipairs({"FriendBoost", "ExploreBoost"}) do
-        local frame = levelGui:FindFirstChild(frameName)
+        local frame = boostRoot:FindFirstChild(frameName, true)
         local best = 0
         if frame and visible(frame) then
             for _, obj in ipairs(frame:GetDescendants()) do
@@ -251,6 +289,7 @@ local function readBoost()
 
     return math.max(0, total / 100)
 end
+
 
 local function readLiveData()
     local level = tonumber(readValue(PATH.dataLevel))
@@ -271,7 +310,7 @@ local function readLiveData()
         if DATA.lastExpCur and DATA.lastLevel == DATA.level then
             local diff = cur - DATA.lastExpCur
             if diff > 0 and (not DATA.questExp or diff < DATA.questExp * 0.45) then
-                DATA.lastMobGain = math.max(DATA.lastMobGain or 0, diff)
+                DATA.lastMobGain = diff
             elseif diff < 0 then
                 DATA.lastMobGain = 0
             end
@@ -286,10 +325,16 @@ local function readLiveData()
     DATA.boost = readBoost()
 
     local qTitle = readText(PATH.questTitle)
+    local qProgress = readText(PATH.questProgress)
     local qReward = readText(PATH.questReward)
     if PATH.questTitle and PATH.questReward and visible(PATH.questTitle) and visible(PATH.questReward) then
         DATA.questTitle = (qTitle and qTitle:gsub("\n", " ")) or "--"
-        DATA.questDone, DATA.questTotal = parseQuestProgress(qTitle)
+
+        -- Updated HUD stores progress separately as "0/8".
+        DATA.questDone, DATA.questTotal = parseQuestProgress(qProgress)
+        if DATA.questDone == nil or DATA.questTotal == nil then
+            DATA.questDone, DATA.questTotal = parseQuestProgress(qTitle)
+        end
         DATA.questExp = parseQuestReward(qReward)
     else
         DATA.questTitle = "--"
@@ -298,10 +343,32 @@ local function readLiveData()
         DATA.questExp = nil
     end
 
-    if DATA.lastQuestTitle ~= DATA.questTitle then
+    -- A quest can repeat with the exact same title. Detect the new cycle when
+    -- its progress rolls back (e.g. 8/8 -> 0/8), otherwise the previous quest
+    -- reward would be counted as mob EXP and inflate the next prediction.
+    local titleChanged = DATA.lastQuestTitle ~= DATA.questTitle
+    local progressReset = DATA.questDone ~= nil
+        and DATA.lastQuestDone ~= nil
+        and DATA.questDone < DATA.lastQuestDone
+
+    if titleChanged or progressReset then
         DATA.lastQuestTitle = DATA.questTitle
         DATA.lastMobGain = 0
+        DATA.questMobAvg = nil
+        DATA.questStartDone = DATA.questDone or 0
+        DATA.questStartTotalExp = absoluteExp(DATA.level, DATA.expCur)
+    elseif DATA.questStartTotalExp and DATA.questDone and DATA.questDone > (DATA.questStartDone or 0) then
+        local nowTotal = absoluteExp(DATA.level, DATA.expCur)
+        local killsDone = DATA.questDone - (DATA.questStartDone or 0)
+        if nowTotal and killsDone > 0 then
+            local earnedDuringQuest = math.max(0, nowTotal - DATA.questStartTotalExp)
+            local average = earnedDuringQuest / killsDone
+            if average > 0 then
+                DATA.questMobAvg = average
+            end
+        end
     end
+    DATA.lastQuestDone = DATA.questDone
 end
 
 local function expToMilestone(level, cur, max, milestone)
@@ -317,16 +384,15 @@ local function totalGainIfQuestDone()
     local questExp = DATA.questExp
     if not questExp then return nil end
 
+    -- Conservative prediction:
+    -- Only count the displayed quest reward (with active EXP multipliers).
+    -- Do NOT add estimated EXP from remaining mobs. The previous estimate could
+    -- over-count when quest progress/EXP updates arrived at different times,
+    -- causing the script to kick one or two quests too early.
     local mult = DATA.is2x and 2 or 1
     mult = mult + (DATA.boost or 0)
 
-    local rewardGain = math.floor(questExp * mult)
-    local remainingMob = 0
-    if DATA.questDone and DATA.questTotal and DATA.lastMobGain and DATA.lastMobGain > 0 then
-        local left = math.max(0, DATA.questTotal - DATA.questDone)
-        remainingMob = DATA.lastMobGain * left
-    end
-    return rewardGain + remainingMob
+    return math.floor(questExp * mult)
 end
 
 local function simulateAfter(level, cur, max, gain)
@@ -347,14 +413,19 @@ end
 local function kickNow()
     if STATE.kicked then return end
     STATE.kicked = true
-    task.wait(0.15)
+    if KICK_DELAY > 0 then
+        task.wait(KICK_DELAY)
+    else
+        task.wait(0.15) -- preserve the original immediate-kick behavior
+    end
     pcall(function() LP:Kick("[BF Logout] Quest done se vuot moc level") end)
     task.wait(1)
     pcall(function() game:Shutdown() end)
 end
 
+
 pcall(function()
-    local old = game.CoreGui:FindFirstChild("BFQLv14")
+    local old = game.CoreGui:FindFirstChild("BFQLv15")
     if old then old:Destroy() end
 end)
 pcall(function()
@@ -367,7 +438,7 @@ pcall(function()
 end)
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "BFQLv14"
+gui.Name = "BFQLv16"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.Parent = game.CoreGui
@@ -472,7 +543,7 @@ local vBoost = row("Booster", Color3.fromRGB(255, 210, 80))
 local vTime = row("Con", Color3.fromRGB(220, 220, 160))
 sep()
 local vQuest = row("Quest", Color3.fromRGB(150, 255, 150))
-local vGain = row("Gain", Color3.fromRGB(150, 255, 150))
+local vGain = row("Quest EXP", Color3.fromRGB(150, 255, 150))
 local vNeed = row("Need", Color3.fromRGB(255, 210, 90))
 local vAfter = row("Sau", Color3.fromRGB(200, 200, 255))
 sep()
@@ -740,4 +811,5 @@ if AUTOSTART == "true" then
     toggleBtn.BackgroundColor3 = Color3.fromRGB(150, 20, 20)
 end
 
-print("[BF Logout v14] AutoKick=" .. AUTOKICK .. " AutoStart=" .. AUTOSTART)
+print("[BF Logout v21] Quest-local EXP estimate | AutoKick=" .. AUTOKICK .. " AutoStart=" .. AUTOSTART)
+```
